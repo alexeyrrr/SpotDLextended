@@ -1273,6 +1273,9 @@ class Downloader:
                     continue
 
                 if res.returncode != 0:
+                    err_detail = (stderr_dl or stdout_dl).strip()
+                    if err_detail:
+                        raise RuntimeError(f"sockseek exited with code {res.returncode}: {err_detail}")
                     raise subprocess.CalledProcessError(res.returncode, cmd, output=stdout_dl, stderr=stderr_dl)
             except Exception as e:
                 logger.warning(f"  [⚠] Download failed: {e}")

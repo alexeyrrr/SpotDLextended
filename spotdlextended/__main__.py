@@ -9,7 +9,13 @@ from spotify_scraper import SpotifyClient
 from mutagen.flac import FLAC
 from mutagen.mp3 import MP3
 from mutagen.id3 import ID3
-from spotdlextended.settings import get_settings, FALLBACK_DEFAULT_DIR
+from spotdlextended.settings import (
+    get_settings,
+    FALLBACK_DEFAULT_DIR,
+    translate_path_to_os,
+    print_settings_summary,
+    edit_settings_menu,
+)
 from spotdlextended.cli import parse_args
 from spotdlextended.downloader import Downloader
 
@@ -17,41 +23,6 @@ from spotdlextended.downloader import Downloader
 DEFAULT_PLAYLIST_URL = "https://open.spotify.com/playlist/5wr9DG59AWCoXMfUqd4KFW"
 
 # --- DOWNLOAD DIRECTORY SETUP ---
-
-
-def translate_path_to_os(path_str):
-    """
-    Translates a Windows-style path (e.g., 'C:/Music/' or '%USERPROFILE%/Music/')
-    to a valid OS-specific path, safely mapping into basic WSL/Linux paths.
-    """
-    if not path_str:
-        return path_str
-        
-    path_str = path_str.replace('\\', '/')
-    
-    # Translate %USERPROFILE% -> ~
-    if "%USERPROFILE%" in path_str.upper():
-        path_str = re.sub(r'(?i)%USERPROFILE%', '~', path_str)
-        
-    path_str = os.path.expanduser(path_str)
-    
-    if os.name == 'nt':
-        return os.path.expandvars(path_str)
-        
-    # Translate Windows Drive letters C:/... -> /mnt/c/... for WSL users
-    match = re.match(r'^([a-zA-Z]):/(.*)', path_str)
-    if match:
-        drive_letter = match.group(1).lower()
-        rest_of_path = match.group(2)
-        
-        # Verify if running in WSL by validating the mount exists
-        if os.path.exists(f"/mnt/{drive_letter}"):
-            path_str = f"/mnt/{drive_letter}/{rest_of_path}"
-        else:
-            # Fallback to relative path if not mounted
-            path_str = str(Path(__file__).resolve().parent.parent)
-            
-    return path_str
 
 
 # Configure logging
@@ -155,7 +126,7 @@ def create_m3u8_playlist(base_dir, playlist_folder_name, track_paths):
                 else:
                     abs_track_path = os.path.join(m3u_base, playlist_folder_name, track_path)
                 
-                abs_track_path = abs_track_path.replace("\\\\", "/")
+                abs_track_path = abs_track_path.replace("\\", "/")
                 f.write(f"{abs_track_path}\n")
 
                 xml_tracks.append({
@@ -317,30 +288,23 @@ def main():
 
     _check_runtime_binaries()
         
+    cli_dir = args.dir
+    cli_force = args.force
+    cli_playlist_only = args.playlist_only
+    upgrade_ext = getattr(args, 'upgrade_extended', False)
+
+    def _sync_runtime_options(cfg):
+        resolved_dir = translate_path_to_os(cli_dir or cfg.get("download_dir", FALLBACK_DEFAULT_DIR))
+        force = cli_force or cfg.get("full_overwrite", False)
+        pl_only = cli_playlist_only or cfg.get("playlist_only", False)
+        ext = False if args.no_extended else cfg.get("get_extended_mixes", True)
+        if upgrade_ext:
+            ext = True
+        return resolved_dir, force, pl_only, ext
+
     # Load settings and handle onboarding if it's the first run
     settings = get_settings()
-    if not args.dir:
-        args.dir = settings.get("download_dir", FALLBACK_DEFAULT_DIR)
-        
-    # Merge settings with CLI arguments (Settings take effect if True)
-    if settings.get("full_overwrite", False):
-        args.force = True
-        
-    if settings.get("playlist_only", False):
-        args.playlist_only = True
-        
-    # Extended Mix logic
-    get_ext = settings.get("get_extended_mixes", True)
-    if args.no_extended:
-        get_ext = False
-
-    # Upgrade-extended flag (mutually exclusive with no-extended; upgrade always forces extended)
-    upgrade_ext = getattr(args, 'upgrade_extended', False)
-    if upgrade_ext:
-        get_ext = True  # upgrade mode implies extended searching
-
-    # Convert whatever path is provided into its OS-correct equivalent
-    args.dir = translate_path_to_os(args.dir)
+    args.dir, args.force, args.playlist_only, get_ext = _sync_runtime_options(settings)
 
     if args.regenerate:
         regen_path = translate_path_to_os(args.regenerate)
@@ -353,24 +317,28 @@ def main():
         return
 
     # We will loop infinitely to allow multiple downloads without the window closing
-    is_first_prompt = True
     current_url = args.url
+
+    if not current_url:
+        print_settings_summary(settings)
 
     while True:
         # Prompt for URL if not provided via CLI
         if not current_url:
-            print(f"\n🎵 \033[1mSpotify Playlist (+Extended Mix) Downloader\033[0m: 🎵")
-            if is_first_prompt:
-                print(f"\n   \033[3m--help for more information\033[0m")
-                is_first_prompt = False
-                
-            print(f"\nEnter Spotify Playlist URL (or 'q' to quit):")
+            print(f"\n🎵 \033[1mSpotify Playlist (+Extended Mix) Downloader\033[0m 🎵")
+            print("\nEnter Spotify Playlist URL, or choose: [S] Settings  [H] Help  [Q] Quit")
             user_input = input("> ").strip()
+            cmd_lower = user_input.lower()
             
-            if user_input.lower() in ["help", "--help"]:
+            if cmd_lower in ["s", "settings"]:
+                settings = edit_settings_menu(settings)
+                args.dir, args.force, args.playlist_only, get_ext = _sync_runtime_options(settings)
+                print_settings_summary(settings)
+                continue
+            if cmd_lower in ["h", "help", "--help"]:
                 parser.print_help()
                 continue
-            if user_input.lower() in ['q', 'quit', 'exit']:
+            if cmd_lower in ['q', 'quit', 'exit']:
                 break
                 
             current_url = user_input if user_input else DEFAULT_PLAYLIST_URL
