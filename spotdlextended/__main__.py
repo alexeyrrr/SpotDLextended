@@ -1,6 +1,9 @@
 import os
 import re
+import sys
+import shutil
 import logging
+import traceback
 from pathlib import Path
 from spotify_scraper import SpotifyClient
 from mutagen.flac import FLAC
@@ -286,11 +289,33 @@ def archive_orphaned_files(playlist_folder, referenced_filenames):
     logging.info(f"  [🗂] Archived {moved_count}/{len(orphaned)} orphaned file(s) \u2192 {archived_dir}")
 
 
+def _check_runtime_binaries():
+    """Warn early at startup if sockseek or ffmpeg cannot be resolved."""
+    sockseek = Downloader.get_sockseek_path()
+    if not (os.path.isfile(sockseek) or shutil.which(sockseek)):
+        logging.warning(
+            "  [⚠] 'sockseek' binary not found (checked bundled executable, ~/.local/bin/sockseek, and PATH). "
+            "Searches and downloads will fail."
+        )
+    ffmpeg = Downloader.get_ffmpeg_path()
+    if not (os.path.isfile(ffmpeg) or shutil.which(ffmpeg)):
+        logging.warning(
+            "  [⚠] 'ffmpeg' binary not found (checked bundled executable and PATH). "
+            "MP3 spectral verification and lossless transcoding will fail."
+        )
+
+
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
     parser, args = parse_args()
     
     if args.debug:
         logging.getLogger().setLevel(logging.DEBUG)
+
+    _check_runtime_binaries()
         
     # Load settings and handle onboarding if it's the first run
     settings = get_settings()
@@ -455,4 +480,10 @@ def main():
         current_url = None
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        if getattr(sys, "frozen", False):
+            input("\nPress Enter to exit...")
+        sys.exit(1)

@@ -37,7 +37,7 @@ DEFAULT_API_ENDPOINTS = [
 def load_settings():
     if SETTINGS_FILE.exists():
         try:
-            with open(SETTINGS_FILE, 'r') as f:
+            with open(SETTINGS_FILE, 'r', encoding='utf-8') as f:
                 return json.load(f)
         except Exception:
             return {}
@@ -45,7 +45,7 @@ def load_settings():
 
 def save_settings(settings_data):
     SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
-    with open(SETTINGS_FILE, 'w') as f:
+    with open(SETTINGS_FILE, 'w', encoding='utf-8') as f:
         json.dump(settings_data, f, indent=4)
 
 # ---------------------------------------------------------------------------

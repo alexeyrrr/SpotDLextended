@@ -9,7 +9,7 @@ dependencies = [
     "requests",
     "rapidfuzz",
     "mutagen",
-    "SpotifyScraper>=2.1.5",
+    "SpotifyScraper>=2.1.5,<3.0.0",
     "numpy"
 ]
 description = "Spotify to FLAC Extended Mix Downloader"

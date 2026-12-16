@@ -1,5 +1,6 @@
 import os
 import sys
+import shutil
 import platform
 import subprocess
 import re
@@ -43,6 +44,7 @@ class Downloader:
         self.search_blacklist = search_blacklist or ["radio edit", "radio mix", "radio version"]
         self.spotify_client = spotify_client
         self.sockseek_path = self.get_sockseek_path()
+        self.ffmpeg_path = self.get_ffmpeg_path()
         self.debug = debug
         self.temp_peer_blacklist = set()
         self.peer_fail_count = {}
@@ -80,22 +82,30 @@ class Downloader:
     # Static helpers
     # ─────────────────────────────────────────────
     @staticmethod
-    def get_sockseek_path():
-        # 1. Check if running as a packaged PyInstaller executable
+    def _get_bundled_binary(name):
+        """Return path to a binary bundled inside PyInstaller's _MEIPASS, if present."""
         if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
-            # sys._MEIPASS is the temp folder where PyInstaller extracts bundled files
-            base_path = sys._MEIPASS
-            # Note: Assuming the Windows binary is named sockseek.exe
-            bundled_exe = os.path.join(base_path, 'sockseek.exe') 
-            if os.path.exists(bundled_exe):
-                return bundled_exe
+            filename = f"{name}.exe" if os.name == 'nt' else name
+            bundled = os.path.join(sys._MEIPASS, filename)
+            if os.path.exists(bundled):
+                return bundled
+        return None
 
-        # 2. Fallback for local development environment
+    @staticmethod
+    def get_sockseek_path():
+        bundled = Downloader._get_bundled_binary('sockseek')
+        if bundled:
+            return bundled
+
         local_path = os.path.expanduser("~/.local/bin/sockseek")
         if os.path.exists(local_path):
             return local_path
-            
+
         return "sockseek"
+
+    @staticmethod
+    def get_ffmpeg_path():
+        return Downloader._get_bundled_binary('ffmpeg') or "ffmpeg"
 
     @staticmethod
     def sanitize_filename(name):
@@ -572,7 +582,7 @@ class Downloader:
             # STEP 1: Find the loudest part of the track dynamically
             # =========================================================
             cmd_energy = [
-                "ffmpeg", "-nostats", "-i", file_path, 
+                self.ffmpeg_path, "-nostats", "-i", file_path, 
                 "-filter_complex", "ebur128=peak=true", 
                 "-f", "null", "-"
             ]
@@ -582,7 +592,9 @@ class Downloader:
                 cmd_energy, 
                 stdout=subprocess.PIPE, 
                 stderr=subprocess.PIPE, 
-                text=True
+                text=True,
+                encoding="utf-8",
+                errors="replace"
             )
             _, stderr_data = proc_energy.communicate()
 
@@ -612,7 +624,7 @@ class Downloader:
             # STEP 2: Extract and analyze that specific 30-second window
             # =========================================================
             cmd = [
-                "ffmpeg", "-ss", seek_time, "-t", "30",
+                self.ffmpeg_path, "-ss", seek_time, "-t", "30",
                 "-i", file_path,
                 "-f", "s16le", "-ac", "1", "-ar", "44100",
                 "-y", "-"
@@ -996,7 +1008,7 @@ class Downloader:
 
         # ── Cleanup ───────────────────────────────────────────────────────
         if os.path.exists(temp_dir):
-            subprocess.run(["rm", "-rf", temp_dir], check=False)
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
         if not downloaded_filepath:
             logger.warning(f"  [!] All queries and candidates failed for: {spotify_title}")
@@ -1105,7 +1117,8 @@ class Downloader:
                 cmd.append("--debug")
             proc = subprocess.Popen(
                 cmd,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace"
             )
             if timeout is not None:
                 stdout, stderr = proc.communicate(timeout=timeout)
@@ -1224,7 +1237,7 @@ class Downloader:
             )
 
             if os.path.exists(temp_dir):
-                subprocess.run(["rm", "-rf", temp_dir], check=False)
+                shutil.rmtree(temp_dir, ignore_errors=True)
             os.makedirs(temp_dir, exist_ok=True)
 
             slsk_uri = f"slsk://{c['username']}/{c['filename']}"
@@ -1239,6 +1252,8 @@ class Downloader:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=300
                 )
 
@@ -1297,13 +1312,13 @@ class Downloader:
                     os.remove(dl_file)
                     continue
                 logger.info("  [✓] True 320 kbps confirmed.")
-                subprocess.run(["mv", dl_file, mp3_path], check=True)
+                shutil.move(dl_file, mp3_path)
                 downloaded_filepath = mp3_path
             else:
                 logger.info(f"  [🔄] Transcoding {ext.upper()} → 320 kbps MP3...")
                 try:
                     subprocess.run(
-                        ["ffmpeg", "-i", dl_file,
+                        [self.ffmpeg_path, "-i", dl_file,
                          "-vn",           # strip embedded cover art / video streams
                          "-ab", "320k",
                          "-map_metadata", "-1",

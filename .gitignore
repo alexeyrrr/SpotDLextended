@@ -17,6 +17,7 @@
 !.github/
 !.github/**
 !icon.ico
+!spotdlextended.spec
 
 # 3. IGNORE DOWNLOADS (Look like music playlist folders)
 /*[A-Za-z0-9]*/
