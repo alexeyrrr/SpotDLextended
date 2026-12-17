@@ -257,6 +257,64 @@ def save_sockseek_creds(username: str, password: str, target_file: Path | None =
     return config_file
 
 
+def _masked_input(prompt: str) -> str:
+    """Read a line from the console, echoing asterisks instead of typed characters."""
+    if not sys.stdin.isatty():
+        return input(prompt).strip()
+    sys.stdout.write(prompt)
+    sys.stdout.flush()
+    chars = []
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            while True:
+                ch = msvcrt.getwch()
+                if ch in ("\r", "\n"):
+                    break
+                if ch == "\x03":
+                    raise KeyboardInterrupt
+                if ch in ("\x08", "\b"):
+                    if chars:
+                        chars.pop()
+                        sys.stdout.write("\b \b")
+                        sys.stdout.flush()
+                    continue
+                if ch in ("\x00", "\xe0"):
+                    msvcrt.getwch()
+                    continue
+                chars.append(ch)
+                sys.stdout.write("*")
+                sys.stdout.flush()
+        else:
+            import termios
+            import tty
+            fd = sys.stdin.fileno()
+            old = termios.tcgetattr(fd)
+            try:
+                tty.setcbreak(fd)
+                while True:
+                    ch = sys.stdin.read(1)
+                    if ch in ("\r", "\n", ""):
+                        break
+                    if ch == "\x03":
+                        raise KeyboardInterrupt
+                    if ch in ("\x7f", "\x08"):
+                        if chars:
+                            chars.pop()
+                            sys.stdout.write("\b \b")
+                            sys.stdout.flush()
+                        continue
+                    chars.append(ch)
+                    sys.stdout.write("*")
+                    sys.stdout.flush()
+            finally:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    finally:
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+    return "".join(chars).strip()
+
+
 def ensure_soulseek_config():
     """Ensures a valid Soulseek config exists with real credentials."""
     config_files = _all_sockseek_config_files()
@@ -266,11 +324,12 @@ def ensure_soulseek_config():
     primary_config = config_files[0]
     print(f"\n[🔑] \033[1mSoulseek Credentials Required\033[0m")
     print("To download tracks, SpotDLextended needs a Soulseek P2P account.")
+    print("If you don't have a Soulseek account, one will be created for you with the credentials below.")
     if len(config_files) > 1:
         checked = ", ".join(str(f) for f in config_files)
         print(f"  [ℹ️] Checked: {checked}")
     username = input("Enter your Soulseek username: ").strip()
-    password = input("Enter your Soulseek password: ").strip()
+    password = _masked_input("Enter your Soulseek password: ")
 
     saved_path = save_sockseek_creds(username, password, primary_config)
     print(f"  [✓] Soulseek configuration saved to {saved_path}")
@@ -291,22 +350,22 @@ def _run_onboarding(settings: dict) -> dict:
     print(f"\n[👋] \033[1mWelcome to SpotDLextended!\033[0m")
     print(f"First-time setup (settings will be saved to: {SETTINGS_FILE})\n")
 
-    entered_dir = input(f"1. Save / Library folder [{default_resolved}]: ").strip()
+    entered_dir = input(f"1. Save / Library folder (current: {default_resolved}): ").strip()
     settings["download_dir"] = entered_dir if entered_dir else default_resolved
 
     ext_default = settings.get("get_extended_mixes", True)
-    ext_hint = "Y/n" if ext_default else "y/N"
+    ext_current = "Yes" if ext_default else "No"
     settings["get_extended_mixes"] = _prompt_bool(
-        f"2. Search for Extended / Club / Original mixes first? [{ext_hint}]: ",
+        f"2. Search for Extended / Club / Original mixes first? (current: {ext_current}, y/n): ",
         ext_default,
     )
 
     conf_path, existing_user, has_creds = get_sockseek_status()
     if has_creds:
         print(f"3. Soulseek credentials already found in {conf_path} (user: {existing_user}).")
-        if _prompt_bool("   Update Soulseek credentials? [y/N]: ", False):
-            new_user = input(f"   Soulseek username [{existing_user}]: ").strip() or existing_user
-            new_pass = input("   Soulseek password: ").strip()
+        if _prompt_bool("   Update Soulseek credentials? (current: No, y/n): ", False):
+            new_user = input(f"   Soulseek username (current: {existing_user}): ").strip() or existing_user
+            new_pass = _masked_input("   Soulseek password (Enter to keep current): ")
             if new_pass:
                 save_sockseek_creds(new_user, new_pass, conf_path)
                 print(f"   [✓] Updated credentials in {conf_path}")
@@ -314,8 +373,10 @@ def _run_onboarding(settings: dict) -> dict:
                 print("   [-] Password blank; kept existing credentials.")
     else:
         print(f"3. Soulseek credentials required (will save to {conf_path}):")
+        print("   If you don't have a Soulseek account, one will be created for you with the credentials below.")
+        print("   (⚠︎ credentials are never stored locally. For new accounts, please choose a unique username)")
         new_user = input("   Soulseek username: ").strip()
-        new_pass = input("   Soulseek password: ").strip()
+        new_pass = _masked_input("   Soulseek password: ")
         if new_user and new_pass:
             save_sockseek_creds(new_user, new_pass, conf_path)
             print(f"   [✓] Soulseek credentials saved to {conf_path}")
@@ -437,7 +498,7 @@ def edit_settings_menu(settings: dict) -> dict:
         elif choice == "6":
             _, cur_pass = _read_sockseek_creds(conf_path)
             new_user = input(f"Soulseek username [{slsk_user or ''}]: ").strip() or (slsk_user or "")
-            new_pass = input("Soulseek password (Enter to keep current): ").strip() or cur_pass
+            new_pass = _masked_input("Soulseek password (Enter to keep current): ") or cur_pass
             if new_user and new_pass and new_pass not in _PLACEHOLDER_PASSWORDS:
                 saved = save_sockseek_creds(new_user, new_pass, conf_path)
                 print(f"  [✓] Soulseek credentials saved to {saved}")
@@ -525,7 +586,7 @@ def edit_settings_menu(settings: dict) -> dict:
         elif choice == "6":
             _, cur_pass = _read_sockseek_creds(conf_path)
             new_user = input(f"Soulseek username [{slsk_user or ''}]: ").strip() or (slsk_user or "")
-            new_pass = input("Soulseek password (Enter to keep current): ").strip() or cur_pass
+            new_pass = _masked_input("Soulseek password (Enter to keep current): ") or cur_pass
             if new_user and new_pass and new_pass not in _PLACEHOLDER_PASSWORDS:
                 saved = save_sockseek_creds(new_user, new_pass, conf_path)
                 print(f"  [✓] Soulseek credentials saved to {saved}")
